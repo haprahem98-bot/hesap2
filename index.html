@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="tr" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>Günlük Gelir ve Çekim Kaydı</title>
+<style>
+body { font-family: Arial; background:#f5f5f5; padding:20px; }
+.box { background:white; padding:20px; border-radius:12px; max-width:700px; margin:auto; box-shadow:0 0 10px #ccc; }
+
+input, button, textarea { width:100%; padding:10px; margin-top:10px; border-radius:8px; border:1px solid #ccc; font-size:16px; }
+button { background:#0099ff; color:white; cursor:pointer; border:none; }
+button:hover { background:#0077cc; }
+
+table { width:100%; margin-top:20px; border-collapse:collapse; }
+th, td { padding:8px; text-align:center; border-bottom:1px solid #ccc; }
+.delete { color:red; cursor:pointer; }
+.edit { color:green; cursor:pointer; }
+tfoot td { font-weight:bold; }
+#summary { margin-top:15px; font-weight:bold; text-align:center; }
+
+/* مودال تسجيل الدخول الأنيق */
+#loginModal {
+  position: fixed;
+  top:0; left:0; width:100%; height:100%;
+  background: rgba(0,0,0,0.6);
+  display:flex; justify-content:center; align-items:center;
+  z-index: 9999;
+  font-family: Arial, sans-serif;
+}
+#loginBox {
+  background:#fff;
+  padding:40px 30px;
+  border-radius:15px;
+  max-width:350px;
+  width:90%;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+  text-align:center;
+  animation: fadeIn 0.5s ease;
+}
+#loginBox h2 { margin-bottom:25px; color:#007bff; }
+#loginBox input { width:100%; padding:12px; margin:10px 0; border-radius:10px; border:1px solid #ccc; font-size:16px; transition:0.3s; }
+#loginBox input:focus { border-color:#007bff; outline:none; }
+#loginBox button { width:100%; padding:12px; margin-top:15px; border:none; border-radius:10px; background:#007bff; color:white; font-size:16px; cursor:pointer; transition:0.3s; }
+#loginBox button:hover { background:#005fcc; }
+#loginBox .msg { color:red; margin-top:10px; font-size:14px; }
+@keyframes fadeIn { from {opacity:0; transform: translateY(-20px);} to {opacity:1; transform: translateY(0);} }
+</style>
+</head>
+<body>
+
+<!-- مودال تسجيل الدخول -->
+<div id="loginModal">
+  <div id="loginBox">
+    <h2>تسجيل الدخول</h2>
+    <input type="password" id="passwordInput" placeholder="كلمة المرور">
+    <button id="loginBtn">دخول</button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+
+<div class="box">
+  <h2 style="text-align:center;">Günlük Gelir ve Çekim Kaydı</h2>
+
+  <input type="number" id="income" placeholder="Gelir">
+  <input type="number" id="withdraw" placeholder="Çekim">
+  <input type="date" id="date">
+  <textarea id="note" placeholder="Günlük not (isteğe bağlı)" rows="2"></textarea>
+  <button id="addBtn">Kaydı Ekle</button>
+  <button id="clearBtn" style="background:#dc3545; margin-top:10px;">Tüm Kayıtları Temizle</button>
+  <button id="pdfBtn" style="background:#28a745; margin-top:10px;">PDF Olarak İndir</button>
+
+  <table id="recordsTable">
+    <thead>
+      <tr>
+        <th>Tarih</th>
+        <th>Gelir</th>
+        <th>Çekim</th>
+        <th>Net</th>
+        <th>Not</th>
+        <th>Düzenle</th>
+        <th>Sil</th>
+      </tr>
+    </thead>
+    <tbody id="records"></tbody>
+    <tfoot>
+      <tr>
+        <td>Toplam</td>
+        <td id="sumIncome">0</td>
+        <td id="sumWithdraw">0</td>
+        <td id="sumNet">0</td>
+        <td colspan="3"></td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div id="summary">
+    Gün Sayısı: 0 | Ay Toplamı: 0 | Ortalama Gelir: 0
+  </div>
+</div>
+
+<!-- Firebase و jsPDF -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+
+<script>
+const correctPassword = "2024";
+document.querySelector(".box").style.display = "none"; // إخفاء الصفحة الرئيسية
+
+// مودال تسجيل الدخول
+document.getElementById("loginBtn").addEventListener("click", () => {
+  const pass = document.getElementById("passwordInput").value;
+  const msg = document.getElementById("loginMsg");
+  if(pass === correctPassword){
+    document.getElementById("loginModal").style.display = "none";
+    document.querySelector(".box").style.display = "block";
+    loadRecords();
+  } else {
+    msg.textContent = "كلمة المرور خاطئة! حاول مرة أخرى.";
+    document.getElementById("passwordInput").value = "";
+    document.getElementById("passwordInput").focus();
+  }
+});
+
+// Firebase
+const firebaseConfig = {
+  apiKey: "AIzaSyB0RHe17fSGiAtBpA_B15D78wmrv8_D9aM",
+  authDomain: "hesap-44697.firebaseapp.com",
+  projectId: "hesap-44697",
+  storageBucket: "hesap-44697.appspot.com",
+  messagingSenderId: "567804799864",
+  appId: "1:567804799864:web:1422f8d9c112fd80cfb68d",
+  measurementId: "G-PXGF80SL8D"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const recordsTbody = document.getElementById("records");
+
+// تحميل السجلات
+async function loadRecords() {
+  recordsTbody.innerHTML = "";
+  try {
+    const snapshot = await db.collection("records").get();
+    snapshot.forEach(doc => {
+      const data = doc.data();
+      addRowToTable(doc.id, data.date, data.income, data.withdraw, data.note || "");
+    });
+    updateSums();
+  } catch(e) { console.error("Kayıt yükleme hatası:", e); }
+}
+
+// إضافة صف جديد
+function addRowToTable(id, date, income, withdraw, note) {
+  const net = Number(income) - Number(withdraw);
+  const tr = document.createElement("tr");
+  tr.dataset.id = id;
+  tr.innerHTML = `
+    <td>${date}</td>
+    <td>${income}</td>
+    <td>${withdraw}</td>
+    <td>${net}</td>
+    <td>${note}</td>
+    <td class="edit">✎ Düzenle</td>
+    <td class="delete">✖</td>
+  `;
+
+  tr.querySelector(".delete").addEventListener("click", async () => {
+    try { await db.collection("records").doc(id).delete(); tr.remove(); updateSums(); }
+    catch(e){ alert("Silme sırasında hata oluştu"); }
+  });
+
+  tr.querySelector(".edit").addEventListener("click", async () => {
+    const newDate = prompt("Tarihi girin:", date) || date;
+    const newIncome = Number(prompt("Gelir:", income)) || income;
+    const newWithdraw = Number(prompt("Çekim:", withdraw)) || withdraw;
+    const newNote = prompt("Not:", note) || note;
+    try {
+      await db.collection("records").doc(id).update({date:newDate,income:newIncome,withdraw:newWithdraw,note:newNote});
+      tr.children[0].textContent = newDate;
+      tr.children[1].textContent = newIncome;
+      tr.children[2].textContent = newWithdraw;
+      tr.children[3].textContent = newIncome - newWithdraw;
+      tr.children[4].textContent = newNote;
+      updateSums();
+    } catch(e){ alert("Güncelleme sırasında hata oluştu"); }
+  });
+
+  recordsTbody.appendChild(tr);
+}
+
+// تحديث المجاميع
+function updateSums() {
+  let sumIncome = 0, sumWithdraw = 0, sumNet = 0;
+  let uniqueDates = new Set();
+  const currentMonth = new Date().toISOString().slice(0,7);
+  let monthTotal = 0;
+
+  document.querySelectorAll("#records tr").forEach(tr => {
+    const tds = tr.querySelectorAll("td");
+    const date = tds[0].textContent;
+    const income = Number(tds[1].textContent);
+    const withdraw = Number(tds[2].textContent);
+    const net = Number(tds[3].textContent);
+
+    sumIncome += income;
+    sumWithdraw += withdraw;
+    sumNet += net;
+    uniqueDates.add(date);
+
+    if(date.startsWith(currentMonth)) monthTotal += net;
+  });
+
+  const daysCount = uniqueDates.size;
+  const avgIncome = daysCount>0 ? (sumIncome/daysCount).toFixed(2) : 0;
+
+  document.getElementById("sumIncome").textContent = sumIncome;
+  document.getElementById("sumWithdraw").textContent = sumWithdraw;
+  document.getElementById("sumNet").textContent = sumNet;
+  document.getElementById("summary").textContent =
+    `Gün Sayısı: ${daysCount} | Ay Toplamı: ${monthTotal} | Ortalama Gelir: ${avgIncome}`;
+}
+
+// إضافة سجل
+document.getElementById("addBtn").addEventListener("click", async () => {
+  const income = Number(document.getElementById("income").value) || 0;
+  const withdraw = Number(document.getElementById("withdraw").value) || 0;
+  const date = document.getElementById("date").value || new Date().toISOString().split("T")[0];
+  const note = document.getElementById("note").value;
+  try {
+    const docRef = await db.collection("records").add({income,withdraw,date,note});
+    addRowToTable(docRef.id,date,income,withdraw,note);
+    document.getElementById("income").value="";
+    document.getElementById("withdraw").value="";
+    document.getElementById("date").value="";
+    document.getElementById("note").value="";
+    updateSums();
+  } catch(e){ alert("Kayıt eklenirken hata oluştu"); }
+});
+
+// حذف جميع السجلات
+document.getElementById("clearBtn").addEventListener("click", async () => {
+  if(!confirm("Tüm kayıtları silmek istediğinizden emin misiniz?")) return;
+  try {
+    const snapshot = await db.collection("records").get();
+    for(const docSnap of snapshot.docs){ await db.collection("records").doc(docSnap.id).delete(); }
+    recordsTbody.innerHTML = "";
+    updateSums();
+  } catch(e) { alert("Temizleme sırasında hata oluştu"); }
+});
+
+// PDF
+document.getElementById("pdfBtn").addEventListener("click", () => {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({orientation:"landscape"});
+  doc.setFontSize(14);
+  doc.text("Günlük Gelir ve Çekim Kaydı", 14, 20);
+
+  const headers = [["Tarih","Gelir","Çekim","Net","Not"]];
+  const data = [];
+  document.querySelectorAll("#records tr").forEach(tr => {
+    const tds = tr.querySelectorAll("td");
+    data.push([tds[0].textContent, tds[1].textContent, tds[2].textContent, tds[3].textContent, tds[4].textContent]);
+  });
+
+  doc.autoTable({
+    head: headers,
+    body: data,
+    startY: 30,
+    styles: { halign: 'center', fontSize:10 },
+    headStyles: { fillColor: [0, 123, 255] }
+  });
+
+  doc.save("Gelir_Kaydi.pdf");
+});
+</script>
+
+</body>
+</html>
